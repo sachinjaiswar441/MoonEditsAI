@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MoonEdit AI</title>
+</head>
+<body style="margin:0;background:#111;color:#fff;font-family:Arial;text-align:center">
+<h2>🌙 MoonEdit AI v10 HD</h2>
+<p>Color Change + Quality Enhance + Export</p>
+<input type="file" id="file" accept="video/*"><br><br>
+<button onclick="v.play()" style="padding:12px 20px;background:red;color:#fff;border:0;border-radius:10px;font-size:16px">▶️ PLAY</button>
+<button id="dlBtn" onclick="exportVideo()" style="padding:12px 20px;background:#00aa55;color:#fff;border:0;border-radius:10px;font-size:16px;font-weight:bold">⬆️ EXPORT</button>
+
+<div id="countBox" style="display:none;margin:15px auto;width:95%;max-width:405px">
+  <div id="count" style="font-size:42px;font-weight:bold;color:#00ff88">⏳ 0</div>
+  <p id="status" style="margin:5px"></p>
+  <div style="background:#333;height:14px;border-radius:10px;overflow:hidden">
+    <div id="bar" style="background:#00ff88;height:100%;width:0%"></div>
+  </div>
+  <p id="percent">0%</p>
+</div>
+
+<canvas id="c" width="720" height="1280" style="width:95%;max-width:405px;background:#000;border-radius:14px"></canvas>
+<video id="v" loop playsinline style="display:none"></video>
+<br><br>
+<button onclick="mode=0">Normal HD</button>
+<button onclick="mode=1">🟢 Green</button>
+<button onclick="mode=2">🔵 Blue</button>
+<button onclick="mode=3">🩷 Pink</button>
+<button onclick="mode=4">🟣 Purple</button>
+<p style="opacity:.7">Made by YOU | Credit: Meta AI</p>
+
+<script>
+const v=document.getElementById('v'),c=document.getElementById('c'),x=c.getContext('2d');
+let mode=0;
+const isNative=!!(window.Capacitor&&Capacitor.isNativePlatform&&Capacitor.isNativePlatform());
+
+document.getElementById('file').onchange=e=>{
+  if(e.target.files[0]){v.src=URL.createObjectURL(e.target.files[0]);v.play();}
+};
+
+function draw(){
+  requestAnimationFrame(draw);
+  if(v.readyState<2)return;
+  let f='contrast(1.25) saturate(1.5) brightness(1.08)';
+  if(mode==1)f+=' hue-rotate(90deg)';
+  if(mode==2)f+=' hue-rotate(180deg)';
+  if(mode==3)f+=' hue-rotate(270deg)';
+  if(mode==4)f+=' hue-rotate(320deg)';
+  x.filter=f;
+  x.imageSmoothingQuality='high';
+  x.drawImage(v,0,0,720,1280);
+  x.filter='none';
+}
+draw();
+
+function pickMime(){
+  const list=['video/mp4;codecs=avc1.42E01E,mp4a.40.2','video/mp4','video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'];
+  for(const t of list){ if(window.MediaRecorder&&MediaRecorder.isTypeSupported(t)) return t; }
+  return '';
+}
+
+async function saveToGallery(blob,name){
+  const P=Capacitor.Plugins;
+  const b64=await new Promise((res,rej)=>{
+    const f=new FileReader();
+    f.onload=()=>res(f.result.split(',')[1]);
+    f.onerror=rej;
+    f.readAsDataURL(blob);
+  });
+  const w=await P.Filesystem.writeFile({path:name,data:b64,directory:'CACHE'});
+  await P.Media.saveVideo({path:w.uri});
+  try{ await P.Filesystem.deleteFile({path:name,directory:'CACHE'}); }catch(e){}
+}
+
+function browserDownload(blob,name){
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(blob);
+  a.download=name;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(()=>{a.remove();},3000);
+}
+
+function exportVideo(){
+  const btn=document.getElementById('dlBtn');
+  const box=document.getElementById('countBox'),count=document.getElementById('count');
+  const bar=document.getElementById('bar'),percent=document.getElementById('percent'),status=document.getElementById('status');
+
+  if(!v.src){alert('Pehle video select karo bhai!');return;}
+  if(!window.MediaRecorder){alert('Recording support nahi hai.');return;}
+
+  btn.disabled=true;
+  btn.textContent='⏳ Exporting...';
+  box.style.display='block';
+  status.textContent='Export ho raha hai, app band mat karna!';
+
+  const mime=pickMime();
+  const stream=c.captureStream(30);
+  try{
+    const vs=v.captureStream?v.captureStream():v.mozCaptureStream();
+    vs.getAudioTracks().forEach(t=>stream.addTrack(t));
+  }catch(err){}
+
+  let chunks=[];
+  let recorder;
+  try{ recorder=new MediaRecorder(stream,mime?{mimeType:mime,videoBitsPerSecond:6000000}:{}); }
+  catch(err){ recorder=new MediaRecorder(stream); }
+  const type=(recorder.mimeType||mime||'video/webm').split(';')[0];
+  const ext=type.includes('mp4')?'mp4':'webm';
+
+  recorder.ondataavailable=e=>{ if(e.data&&e.data.size>0) chunks.push(e.data); };
+
+  const timer=setInterval(()=>{
+    if(!v.duration||isNaN(v.duration))return;
+    const bacha=Math.max(0,Math.ceil(v.duration-v.currentTime));
+    const per=Math.min(100,Math.floor(v.currentTime/v.duration*100));
+    count.textContent='⏳ '+bacha;
+    bar.style.width=per+'%';
+    percent.textContent=per+'% ho gaya, '+bacha+' second bache hain';
+  },200);
+
+  recorder.onstop=async()=>{
+    clearInterval(timer);
+    count.textContent='✅';
+    bar.style.width='100%';
+    percent.textContent='100%';
+    const blob=new Blob(chunks,{type:type});
+    chunks=[];
+    const name='MoonEdit_'+Date.now()+'.'+ext;
+    try{
+      if(isNative && Capacitor.Plugins.Media){
+        status.textContent='Gallery me save ho raha hai...';
+        await saveToGallery(blob,name);
+        status.textContent='✅ Gallery me save ho gayi! 🎉';
+      }else{
+        browserDownload(blob,name);
+        status.textContent='✅ Download ho gayi (app me gallery save hoti hai)';
+      }
+    }catch(err){
+      status.textContent='❌ Save fail: '+(err&&err.message?err.message:err);
+    }
+    btn.disabled=false;
+    btn.textContent='⬆️ EXPORT';
+    v.onended=null;v.loop=true;v.play();
+  };
+
+  v.loop=false;
+  v.currentTime=0;
+  v.onended=()=>{ if(recorder.state!=='inactive') recorder.stop(); };
+  recorder.start(1000);
+  v.play();
+}
+</script>
+</body>
+</html>
